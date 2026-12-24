@@ -1,0 +1,5 @@
+# Settings shared by every UAT client. Client files override these.
+replicaCount: 1
+
+config:
+  environment: uat

@@ -31,6 +31,10 @@ spec:
           env:
             - name: APP_VERSION
               value: {{ .Values.image.tag | quote }}
+            {{- range $key, $value := .Values.config }}
+            - name: {{ $key | snakecase | upper }}
+              value: {{ $value | quote }}
+            {{- end }}
           startupProbe:
             httpGet: { path: /health/live, port: http }
             periodSeconds: 2

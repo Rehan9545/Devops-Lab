@@ -2,13 +2,17 @@
 replicaCount: 2
 
 image:
-  repository: ""        # required: set per environment
-  tag: ""               # required: set per environment (pipeline will update it)
+  repository: aksdevopslabcr.azurecr.io/hello-api
+  tag: ""               # required: set per environment/client by the release job
   pullPolicy: IfNotPresent
 
 service:
   port: 80
   targetPort: 8080
+
+# Becomes environment variables in the pod: clientId -> CLIENT_ID.
+# Non-secret settings only. Secrets come from Key Vault, never from Git.
+config: {}
 
 ingress:
   enabled: true
