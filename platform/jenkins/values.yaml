@@ -1,0 +1,32 @@
+controller:
+  jenkinsUrl: "http://jenkins.lab:8080/"
+  image:
+    registry: docker.io
+    repository: local/jenkins-lab
+    tag: "1.1"
+    pullPolicy: Never      # image exists only on this node, never pull
+
+  # Plugins are already in the image. Skip the runtime download entirely.
+  installPlugins: false
+
+  resources:
+    requests:
+      cpu: 300m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+  probes:
+    startupProbe:
+      failureThreshold: 60
+      periodSeconds: 10
+
+  serviceType: ClusterIP
+
+persistence:
+  enabled: true
+  size: 8Gi
+
+agent:
+  enabled: true
