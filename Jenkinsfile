@@ -1,7 +1,32 @@
 pipeline {
-  agent {
-    kubernetes {
-      yaml '''
+  // No pipeline-wide agent: each stage asks for what it needs. The approval
+  // stage runs with no pod at all, so waiting for a human holds no cluster resources.
+  agent none
+
+  triggers {
+    // Check GitHub for new commits every ~2 minutes. Commits touching only
+    // deploy/ are excluded in the job config (Polling ignores commits in certain
+    // paths), otherwise the pipeline's own tag commit would trigger an endless loop.
+    pollSCM('H/2 * * * *')
+  }
+
+  options {
+    // A newer push supersedes an older build, including one waiting for approval.
+    disableConcurrentBuilds(abortPrevious: true)
+  }
+
+  environment {
+    REGISTRY          = 'aksdevopslabcr.azurecr.io'                // ACR login server
+    IMAGE             = 'hello-api'
+    KUBELET_CLIENT_ID = '60b70687-300a-4834-85c9-284f40ceb233'     // aks-devops-lab-agentpool client ID
+    VALUES_FILE       = 'deploy/helm/hello-api/values-dev.yaml'    // dev desired state (Argo CD watches it)
+  }
+
+  stages {
+    stage('Build') {
+      agent {
+        kubernetes {
+          yaml '''
 apiVersion: v1
 kind: Pod
 spec:
@@ -44,68 +69,86 @@ spec:
         - { name: acr-auth, mountPath: /acr-auth, readOnly: true }
         - { name: buildkit-state, mountPath: /home/user/.local/share/buildkit }
 '''
-    }
-  }
+        }
+      }
 
-  environment {
-    REGISTRY          = 'aksdevopslabcr.azurecr.io'                // ACR login server
-    IMAGE             = 'hello-api'
-    KUBELET_CLIENT_ID = '60b70687-300a-4834-85c9-284f40ceb233'     // aks-devops-lab-agentpool client ID
-    VALUES_FILE       = 'deploy/helm/hello-api/values-dev.yaml'    // dev desired state (Argo CD watches it)
-  }
+      stages {
+        stage('Version') {
+          steps {
+            script {
+              env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_COMMIT.substring(0, 7)}"
+              echo "Image tag: ${env.IMAGE_TAG}"
+            }
+          }
+        }
 
-  stages {
-    stage('Version') {
-      steps {
-        script {
-          env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_COMMIT.substring(0, 7)}"
-          echo "Image tag: ${env.IMAGE_TAG}"
+        stage('Test') {
+          steps {
+            container('dotnet') {
+              sh 'dotnet test app/tests/HelloApi.Tests'
+            }
+          }
+        }
+
+        stage('ACR login (kubelet managed identity)') {
+          steps {
+            container('azcli') {
+              sh '''
+                set +x
+                az login --identity --client-id "$KUBELET_CLIENT_ID" \
+                  --allow-no-subscriptions --output none
+
+                TOKEN=$(az acr login --name "$REGISTRY" --expose-token --query accessToken -o tsv)
+                AUTH=$(printf '00000000-0000-0000-0000-000000000000:%s' "$TOKEN" | base64 -w0)
+                printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /acr-auth/config.json
+                chmod 644 /acr-auth/config.json
+                echo "ACR token obtained via managed identity (no stored secret)"
+              '''
+            }
+          }
+        }
+
+        stage('Build & Push') {
+          steps {
+            container('buildkit') {
+              sh '''
+                export DOCKER_CONFIG=/acr-auth
+                buildctl-daemonless.sh build \
+                  --frontend dockerfile.v0 \
+                  --local context=app \
+                  --local dockerfile=app \
+                  --output type=image,name=$REGISTRY/$IMAGE:$IMAGE_TAG,push=true
+              '''
+            }
+          }
         }
       }
     }
 
-    stage('Test') {
+    stage('Approve deploy to dev') {
+      agent none
       steps {
-        container('dotnet') {
-          sh 'dotnet test app/tests/HelloApi.Tests'
+        timeout(time: 30, unit: 'MINUTES') {
+          input message: "Deploy hello-api ${env.IMAGE_TAG} to dev?",
+                ok: 'Deploy',
+                submitter: 'admin'
         }
       }
     }
 
-    stage('ACR login (kubelet managed identity)') {
-      steps {
-        container('azcli') {
-          sh '''
-            set +x
-            az login --identity --client-id "$KUBELET_CLIENT_ID" \
-              --allow-no-subscriptions --output none
-
-            TOKEN=$(az acr login --name "$REGISTRY" --expose-token --query accessToken -o tsv)
-            AUTH=$(printf '00000000-0000-0000-0000-000000000000:%s' "$TOKEN" | base64 -w0)
-            printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /acr-auth/config.json
-            chmod 644 /acr-auth/config.json
-            echo "ACR token obtained via managed identity (no stored secret)"
-          '''
+    stage('Deploy to dev (GitOps)') {
+      // Small pod with only the default jnlp container, which already has git.
+      agent {
+        kubernetes {
+          yaml '''
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    purpose: gitops-deploy
+'''
         }
       }
-    }
-
-    stage('Build & Push') {
-      steps {
-        container('buildkit') {
-          sh '''
-            export DOCKER_CONFIG=/acr-auth
-            buildctl-daemonless.sh build \
-              --frontend dockerfile.v0 \
-              --local context=app \
-              --local dockerfile=app \
-              --output type=image,name=$REGISTRY/$IMAGE:$IMAGE_TAG,push=true
-          '''
-        }
-      }
-    }
-
-    stage('Update GitOps tag') {
       steps {
         withCredentials([usernamePassword(credentialsId: 'github-creds',
                                           usernameVariable: 'GH_USER',
@@ -139,7 +182,8 @@ spec:
   }
 
   post {
-    success { echo "Built ${env.REGISTRY}/${env.IMAGE}:${env.IMAGE_TAG} and requested deploy via Git" }
+    success { echo "Deployed ${env.REGISTRY}/${env.IMAGE}:${env.IMAGE_TAG} to dev via Git" }
+    aborted { echo "Not deployed: approval rejected, timed out, or superseded by a newer push" }
     failure { echo "Pipeline failed" }
   }
 }
