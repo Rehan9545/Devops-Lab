@@ -48,9 +48,10 @@ spec:
   }
 
   environment {
-    REGISTRY          = 'aksdevopslabcr.azurecr.io'          // your ACR login server
+    REGISTRY          = 'aksdevopslabcr.azurecr.io'                // ACR login server
     IMAGE             = 'hello-api'
     KUBELET_CLIENT_ID = '60b70687-300a-4834-85c9-284f40ceb233'     // aks-devops-lab-agentpool client ID
+    VALUES_FILE       = 'deploy/helm/hello-api/values-dev.yaml'    // dev desired state (Argo CD watches it)
   }
 
   stages {
@@ -103,10 +104,42 @@ spec:
         }
       }
     }
+
+    stage('Update GitOps tag') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'github-creds',
+                                          usernameVariable: 'GH_USER',
+                                          passwordVariable: 'GH_TOKEN')]) {
+          sh '''
+            set +x
+            AUTH=$(printf '%s:%s' "$GH_USER" "$GH_TOKEN" | base64 -w0)
+            gitauth() { git -c "http.extraHeader=Authorization: Basic $AUTH" "$@"; }
+
+            git config user.name  "jenkins-ci"
+            git config user.email "jenkins-ci@users.noreply.github.com"
+
+            gitauth fetch -q origin main
+            git checkout -q -B main origin/main
+
+            sed -i -E 's|^  tag: .*|  tag: "'"$IMAGE_TAG"'"|' "$VALUES_FILE"
+
+            if git diff --quiet; then
+              echo "values-dev.yaml already at $IMAGE_TAG, nothing to commit"
+              exit 0
+            fi
+
+            git add "$VALUES_FILE"
+            git commit -q -m "ci: deploy hello-api $IMAGE_TAG to dev [skip ci]"
+            gitauth push -q origin main
+            echo "Committed tag $IMAGE_TAG; Argo CD will roll it out"
+          '''
+        }
+      }
+    }
   }
 
   post {
-    success { echo "Pushed ${env.REGISTRY}/${env.IMAGE}:${env.IMAGE_TAG}" }
+    success { echo "Built ${env.REGISTRY}/${env.IMAGE}:${env.IMAGE_TAG} and requested deploy via Git" }
     failure { echo "Pipeline failed" }
   }
 }
