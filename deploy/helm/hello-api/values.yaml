@@ -1,0 +1,24 @@
+# Defaults shared by every environment. Each environment's file overrides these.
+replicaCount: 2
+
+image:
+  repository: ""        # required: set per environment
+  tag: ""               # required: set per environment (pipeline will update it)
+  pullPolicy: IfNotPresent
+
+service:
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: true
+  className: traefik
+  hosts: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

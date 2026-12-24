@@ -1,0 +1,9 @@
+# Dev environment. image.tag is the line the pipeline will update (Step E4).
+image:
+  repository: aksdevopslabcr.azurecr.io/hello-api
+  tag: "1-8b46cb1"
+
+ingress:
+  hosts:
+    - hello.lab
+    - hello.172.214.117.74.nip.io
