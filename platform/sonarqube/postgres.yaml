@@ -1,0 +1,65 @@
+# PostgreSQL for SonarQube. The chart no longer bundles a database (removed in
+# chart 2026.1); without one it falls back to H2, which is for testing only.
+# Password comes from Secret sonar-db (created by hand, never in Git).
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonar-postgres
+  namespace: sonarqube
+spec:
+  selector:
+    app: sonar-postgres
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sonar-postgres
+  namespace: sonarqube
+spec:
+  serviceName: sonar-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sonar-postgres
+  template:
+    metadata:
+      labels:
+        app: sonar-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17            # pinned: a surprise major upgrade breaks the data format
+          ports:
+            - name: pg
+              containerPort: 5432
+          env:
+            - { name: POSTGRES_DB, value: sonarqube }
+            - { name: POSTGRES_USER, value: sonarqube }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sonar-db, key: password }
+            # Subfolder: a new Azure Disk has lost+found at its root, and Postgres
+            # refuses to initialise in a non-empty directory.
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "sonarqube", "-d", "sonarqube"]
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 8Gi

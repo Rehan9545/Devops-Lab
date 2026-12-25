@@ -1,0 +1,31 @@
+# SonarQube Community Build (chart: sonarqube/sonarqube from
+# https://SonarSource.github.io/helm-chart-sonarqube)
+community:
+  enabled: true                  # free Community Build
+
+# Required: without it the pod never becomes Ready. Secret created by hand.
+monitoringPasscodeSecretName: sonar-monitoring
+monitoringPasscodeSecretKey: passcode
+
+jdbcOverwrite:                   # our PostgreSQL instead of the test-only H2
+  enabled: true
+  jdbcUrl: jdbc:postgresql://sonar-postgres:5432/sonarqube
+  jdbcUsername: sonarqube
+  jdbcSecretName: sonar-db
+  jdbcSecretPasswordKey: password
+
+persistence:
+  enabled: true                  # plugins and Elasticsearch indexes survive restarts
+  size: 10Gi
+
+resources:                       # chart default asks for 4Gi+; sized for a 16GB lab node
+  requests:
+    cpu: 500m
+    memory: 3Gi
+  limits:
+    cpu: "2"
+    memory: 3Gi
+
+# Lab note: initSysctl (default on) runs a privileged init container to raise
+# vm.max_map_count for the embedded Elasticsearch. In production the platform
+# team sets this on the nodes and initSysctl.enabled is false.
