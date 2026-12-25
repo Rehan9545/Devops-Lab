@@ -1,0 +1,87 @@
+# Values for the official kube-prometheus-stack chart (used as is, no wrapper).
+# Deployed by the Argo CD Application in platform/argocd/monitoring.yaml.
+
+# --- Managed control plane: AKS runs these for us, Prometheus can't scrape them
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    # Pick up ServiceMonitors / PodMonitors / rules from ANY namespace and
+    # release (e.g. hello-api's own chart), not only from this Helm release.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+
+    retention: 3d                 # lab: keep a few days; production often weeks + long-term storage
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1536Mi
+    storageSpec:                  # metrics survive restarts (Azure Disk, default storage class)
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+grafana:
+  # Admin login from Key Vault: the CSI volume below syncs Kubernetes Secret
+  # "grafana-admin" (see extras/secretproviderclass.yaml). Never in Git.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+
+  # Mounting the CSI volume is what keeps the synced Secret alive.
+  extraSecretMounts:
+    - name: kv-secrets
+      mountPath: /mnt/kv-secrets
+      readOnly: true
+      csi:
+        driver: secrets-store.csi.k8s.io
+        readOnly: true
+        volumeAttributes:
+          secretProviderClass: grafana-kv
+
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    hosts:
+      - grafana.lab
+      - grafana.172.214.117.74.nip.io
+    path: /
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+  # Dashboards: any ConfigMap labelled grafana_dashboard in any namespace is
+  # loaded automatically (so apps can ship their own dashboards).
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL

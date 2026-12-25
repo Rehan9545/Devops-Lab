@@ -1,0 +1,35 @@
+# Argo CD Application: the official chart AS IS + our values + one extra file.
+#   source 1: kube-prometheus-stack from the vendor's Helm repo (pinned)
+#   source 2: our repo, only as "$values" (supplies values.yaml to source 1)
+#   source 3: our repo, platform/monitoring/extras (the SecretProviderClass)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 96.9.5
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles:
+          - $values/platform/monitoring/values.yaml
+    - repoURL: https://github.com/Rehan9545/Devops-Lab.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/Rehan9545/Devops-Lab.git
+      targetRevision: main
+      path: platform/monitoring/extras
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true   # required: the chart's CRDs are too big for client-side apply
