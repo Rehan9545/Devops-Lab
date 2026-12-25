@@ -1,6 +1,7 @@
 # PROD / client-a. image.tag is changed only by the hello-api-release job.
 image:
   tag: "3-4a634b0"
+  digest: ""            # set by the release job: deploy exactly the scanned image
 
 ingress:
   hosts:

@@ -1,5 +1,6 @@
 // CI pipeline: build once, produce a versioned image. It deploys nothing.
-// Deployments happen later, by choice, through pipelines/release.Jenkinsfile.
+// Deployments happen later, by choice, through pipelines/release.Jenkinsfile,
+// which picks one of THIS job's successful builds and reads its release.json.
 pipeline {
   agent {
     kubernetes {
@@ -59,15 +60,18 @@ spec:
   }
 
   triggers {
-    // Check GitHub for new commits every ~2 minutes. The job config excludes
-    // deploy/.* from polling: release commits only change deploy/ and must not
-    // trigger a rebuild.
+    // Check GitHub for new commits every ~2 minutes. Commits that only touch
+    // deploy/ (release commits) are skipped by the "Version" stage below, NOT by
+    // the job's "Excluded Regions" setting: that setting makes polling need a
+    // workspace, which ephemeral agent pods never leave behind.
     pollSCM('H/2 * * * *')
   }
 
   options {
     // A newer push supersedes an older, still-running build.
     disableConcurrentBuilds(abortPrevious: true)
+    // Only the release job may copy this job's artifacts (release.json).
+    copyArtifactPermission('hello-api-release')
   }
 
   environment {
@@ -82,6 +86,22 @@ spec:
     stage('Version') {
       steps {
         script {
+          // Skip CI when everything changed since the last successful build is
+          // under deploy/: that is a release (desired-state) change, not code.
+          withEnv(["BASE_COMMIT=${env.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: ''}"]) {
+            def onlyDeploy = sh(returnStatus: true, script: '''
+              [ -n "$BASE_COMMIT" ] || exit 1
+              files=$(git diff --name-only "$BASE_COMMIT" HEAD) || exit 1
+              [ -n "$files" ] && ! printf '%s\\n' "$files" | grep -qv '^deploy/'
+            ''') == 0
+            if (onlyDeploy) {
+              env.SKIP_CI = 'true'
+              currentBuild.result = 'NOT_BUILT'
+              currentBuild.description = 'Only deploy/ changed: nothing to build'
+              echo 'Only deploy/ changed since the last successful build. Skipping CI.'
+            }
+          }
+
           env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_COMMIT.substring(0, 7)}"
           // Commit time as the image timestamp: rebuilding the same commit gives the same image
           env.SOURCE_DATE_EPOCH = sh(returnStdout: true, script: 'git log -1 --format=%ct').trim()
@@ -96,6 +116,7 @@ spec:
       // tests run (with coverage), "end" uploads everything and, with
       // sonar.qualitygate.wait, waits for the Quality Gate and fails the build
       // if the gate fails.
+      when { expression { env.SKIP_CI != 'true' } }
       steps {
         container('dotnet') {
           withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
@@ -125,6 +146,7 @@ spec:
     }
 
     stage('ACR login (kubelet managed identity)') {
+      when { expression { env.SKIP_CI != 'true' } }
       steps {
         container('azcli') {
           sh '''
@@ -144,6 +166,7 @@ spec:
 
     stage('Build image (local)') {
       // Build to a tar file in the workspace, NOT to the registry yet.
+      when { expression { env.SKIP_CI != 'true' } }
       steps {
         container('buildkit') {
           sh '''
@@ -161,12 +184,13 @@ spec:
     stage('Scan image (Trivy)') {
       // Gate: fail on HIGH/CRITICAL vulnerabilities that have a fix available.
       // Reports are written first, so they exist even when the gate fails.
+      when { expression { env.SKIP_CI != 'true' } }
       steps {
         container('trivy') {
           sh '''
-            trivy image --input image.tar --scanners vuln --format json      --output trivy-report.json
-            trivy image --input image.tar --scanners vuln --format cyclonedx --output sbom.cdx.json
-            trivy image --input image.tar --scanners vuln --format table \
+            trivy image --input image.tar --scanners vuln --no-progress --format json      --output trivy-report.json
+            trivy image --input image.tar --scanners vuln --no-progress --format cyclonedx --output sbom.cdx.json
+            trivy image --input image.tar --scanners vuln --no-progress --format table \
               --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
           '''
         }
@@ -176,6 +200,8 @@ spec:
     stage('Push image') {
       // Only reached if the scan passed. Same Dockerfile, same commit timestamp,
       // layers from the cache of the build above: the image that was scanned.
+      // --metadata-file records the pushed image's digest for the release manifest.
+      when { expression { env.SKIP_CI != 'true' } }
       steps {
         container('buildkit') {
           sh '''
@@ -185,19 +211,47 @@ spec:
               --local context=app \
               --local dockerfile=app \
               --opt build-arg:SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH \
-              --output type=image,name=$REGISTRY/$IMAGE:$IMAGE_TAG,push=true
+              --output type=image,name=$REGISTRY/$IMAGE:$IMAGE_TAG,push=true \
+              --metadata-file push-metadata.json
           '''
         }
+      }
+    }
+
+    stage('Release manifest') {
+      // The "receipt" the release job copies (copyArtifacts): what this build
+      // produced, identified by digest, and the gates it passed.
+      when { expression { env.SKIP_CI != 'true' } }
+      steps {
+        sh '''
+          DIGEST=$(grep -o '"containerimage.digest": *"sha256:[0-9a-f]*"' push-metadata.json | grep -o 'sha256:[0-9a-f]*')
+          [ -n "$DIGEST" ] || { echo "No image digest found in push-metadata.json"; exit 1; }
+
+          printf '{\\n'                                         >  release.json
+          printf '  "ciJob": "%s",\\n'       "$JOB_NAME"        >> release.json
+          printf '  "ciBuild": "%s",\\n'     "$BUILD_NUMBER"    >> release.json
+          printf '  "commit": "%s",\\n'      "$GIT_COMMIT"      >> release.json
+          printf '  "image": "%s",\\n'       "$REGISTRY/$IMAGE" >> release.json
+          printf '  "tag": "%s",\\n'         "$IMAGE_TAG"       >> release.json
+          printf '  "digest": "%s",\\n'      "$DIGEST"          >> release.json
+          printf '  "qualityGate": "PASSED",\\n'                >> release.json
+          printf '  "trivy": "no fixable HIGH/CRITICAL",\\n'    >> release.json
+          printf '  "buildUrl": "%s"\\n'     "$BUILD_URL"       >> release.json
+          printf '}\\n'                                         >> release.json
+          cat release.json
+        '''
       }
     }
   }
 
   post {
     always {
-      // Keep the scan report and the SBOM (list of everything inside the image) with the build
-      archiveArtifacts artifacts: 'trivy-report.json, sbom.cdx.json', allowEmptyArchive: true
+      // Release manifest, scan report and SBOM (everything inside the image) stay with the build
+      archiveArtifacts artifacts: 'release.json, trivy-report.json, sbom.cdx.json',
+                       allowEmptyArchive: true, fingerprint: true
     }
-    success { echo "Image ready: ${env.REGISTRY}/${env.IMAGE}:${env.IMAGE_TAG}. Deploy it with the hello-api-release job." }
-    failure { echo "Build failed: no image produced" }
+    success  { echo "Image ready: ${env.REGISTRY}/${env.IMAGE}:${env.IMAGE_TAG}. Release it with hello-api-release, choosing build #${env.BUILD_NUMBER}." }
+    notBuilt { echo 'Skipped: only deploy/ changed.' }
+    failure  { echo 'Build failed: no image produced' }
   }
 }
