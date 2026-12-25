@@ -65,6 +65,8 @@ spec:
     REGISTRY          = 'aksdevopslabcr.azurecr.io'                // ACR login server
     IMAGE             = 'hello-api'
     KUBELET_CLIENT_ID = '60b70687-300a-4834-85c9-284f40ceb233'     // aks-devops-lab-agentpool client ID
+    SONAR_URL         = 'http://sonarqube.sonarqube.svc.cluster.local:9000'  // in-cluster, not via Traefik
+    SONAR_PROJECT     = 'hello-api'
   }
 
   stages {
@@ -78,10 +80,35 @@ spec:
       }
     }
 
-    stage('Test') {
+    stage('Test + SonarQube analysis') {
+      // The scanner wraps the build: "begin" hooks into MSBuild, the build and
+      // tests run (with coverage), "end" uploads everything and, with
+      // sonar.qualitygate.wait, waits for the Quality Gate and fails the build
+      // if the gate fails.
       steps {
         container('dotnet') {
-          sh 'dotnet test app/tests/HelloApi.Tests'
+          withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
+            sh '''
+              set +x
+              export PATH="$PATH:/tmp/tools"
+              dotnet tool install --tool-path /tmp/tools dotnet-sonarscanner > /dev/null
+
+              dotnet sonarscanner begin \
+                /k:"$SONAR_PROJECT" \
+                /d:sonar.host.url="$SONAR_URL" \
+                /d:sonar.token="$SONAR_TOKEN" \
+                /d:sonar.cs.opencover.reportsPaths="**/coverage.opencover.xml" \
+                /d:sonar.qualitygate.wait=true
+
+              dotnet build app/tests/HelloApi.Tests
+              dotnet test app/tests/HelloApi.Tests --no-build \
+                --collect:"XPlat Code Coverage" \
+                --results-directory "$WORKSPACE/TestResults" \
+                -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+
+              dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
+            '''
+          }
         }
       }
     }
