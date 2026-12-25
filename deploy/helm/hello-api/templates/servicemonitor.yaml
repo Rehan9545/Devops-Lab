@@ -18,4 +18,9 @@ spec:
     - port: metrics
       path: {{ .Values.metrics.path }}
       interval: {{ .Values.metrics.interval }}
+      # The app has a label called "endpoint" (the route, e.g. /greet/{name}).
+      # The operator also adds "endpoint" (the port name). Without this, the
+      # app's label would be renamed to exported_endpoint. Safe here: we trust
+      # our own app's labels.
+      honorLabels: true
 {{- end }}

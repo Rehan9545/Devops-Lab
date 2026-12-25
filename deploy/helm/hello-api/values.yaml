@@ -18,6 +18,17 @@ metrics:
   port: 9090
   path: /metrics
   interval: 30s
+  # Grafana dashboard shipped as a ConfigMap; the Grafana sidecar loads it.
+  # Enable it in ONE release per Grafana (the dashboard has a fixed uid and a
+  # namespace picker, so one copy covers every environment/client).
+  dashboard:
+    enabled: true
+  # PrometheusRule: alert rules for this release, evaluated by Prometheus,
+  # sent to Alertmanager.
+  alerts:
+    enabled: true
+    errorRatio: 0.05        # alert when more than 5% of requests return 5xx
+    latencyP95Seconds: 0.5  # alert when the 95th percentile is above 500 ms
 
 # Becomes environment variables in the pod: clientId -> CLIENT_ID.
 # Non-secret settings only. Secrets come from Key Vault, never from Git.

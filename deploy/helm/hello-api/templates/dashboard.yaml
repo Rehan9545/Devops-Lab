@@ -1,0 +1,16 @@
+{{- if and .Values.metrics.enabled .Values.metrics.dashboard.enabled }}
+# The Grafana sidecar (from kube-prometheus-stack) watches every namespace for
+# ConfigMaps labelled grafana_dashboard: "1" and loads the JSON inside into
+# Grafana. The dashboard lives with the app and is versioned with it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/name: hello-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  hello-api.json: |-
+{{ .Files.Get "dashboards/hello-api.json" | indent 4 }}
+{{- end }}

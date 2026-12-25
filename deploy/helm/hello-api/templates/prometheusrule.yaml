@@ -1,0 +1,61 @@
+{{- if and .Values.metrics.enabled .Values.metrics.alerts.enabled }}
+{{- /*
+  Alert rules for THIS release only (filtered by namespace + service), so each
+  environment/client gets its own alerts and nobody's rule sees another's pods.
+  Prometheus evaluates them; firing alerts go to Alertmanager, which routes them
+  (email/Teams/PagerDuty in a real setup).
+  {{`...`}} keeps Prometheus' own {{ $value }} templates away from Helm.
+*/}}
+{{- $sel := printf "namespace=\"%s\",service=\"%s\"" .Release.Namespace .Release.Name }}
+{{- $app := printf "%s,endpoint!~\"/health/.*|/metrics\"" $sel }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: hello-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  groups:
+    - name: hello-api.{{ .Release.Name }}
+      rules:
+        # No healthy scrape target for 2 minutes: every pod gone, or not serving metrics.
+        - alert: HelloApiDown
+          expr: absent(up{ {{- $sel -}} } == 1)
+          for: 2m
+          labels:
+            severity: critical
+            release: {{ .Release.Name }}
+          annotations:
+            summary: "hello-api ({{ .Release.Name }}) is down"
+            description: "No healthy hello-api target in namespace {{ .Release.Namespace }} for 2 minutes."
+
+        # More than X% of real requests (not health checks) fail with 5xx.
+        - alert: HelloApiHighErrorRate
+          expr: |
+            sum(rate(http_requests_received_total{ {{- $app -}},code=~"5.."}[5m]))
+              /
+            sum(rate(http_requests_received_total{ {{- $app -}} }[5m]))
+              > {{ .Values.metrics.alerts.errorRatio }}
+          for: 5m
+          labels:
+            severity: warning
+            release: {{ .Release.Name }}
+          annotations:
+            summary: "hello-api ({{ .Release.Name }}) error rate is high"
+            description: {{`"{{ $value | humanizePercentage }} of requests return 5xx."`}}
+
+        # The slowest 5% of requests take longer than the threshold.
+        - alert: HelloApiHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{ {{- $app -}} }[5m]))
+            ) > {{ .Values.metrics.alerts.latencyP95Seconds }}
+          for: 10m
+          labels:
+            severity: warning
+            release: {{ .Release.Name }}
+          annotations:
+            summary: "hello-api ({{ .Release.Name }}) is slow"
+            description: {{`"p95 latency is {{ $value | humanizeDuration }}."`}}
+{{- end }}
