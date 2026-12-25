@@ -45,6 +45,15 @@ spec:
       volumeMounts:
         - { name: acr-auth, mountPath: /acr-auth, readOnly: true }
         - { name: buildkit-state, mountPath: /home/user/.local/share/buildkit }
+    - name: trivy
+      # Pinned exact version, never "latest": Trivy's own releases were
+      # compromised in March 2026 (CVE-2026-33634, v0.69.4-0.69.6).
+      # Next hardening step: pin by digest.
+      image: aquasec/trivy:0.77.0
+      command: ["sleep"]
+      args: ["infinity"]
+      env:
+        - { name: TRIVY_CACHE_DIR, value: /tmp/trivy-cache }
 '''
     }
   }
@@ -74,6 +83,8 @@ spec:
       steps {
         script {
           env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_COMMIT.substring(0, 7)}"
+          // Commit time as the image timestamp: rebuilding the same commit gives the same image
+          env.SOURCE_DATE_EPOCH = sh(returnStdout: true, script: 'git log -1 --format=%ct').trim()
           currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.IMAGE_TAG}"
           echo "Image tag: ${env.IMAGE_TAG}"
         }
@@ -131,7 +142,40 @@ spec:
       }
     }
 
-    stage('Build & Push') {
+    stage('Build image (local)') {
+      // Build to a tar file in the workspace, NOT to the registry yet.
+      steps {
+        container('buildkit') {
+          sh '''
+            buildctl-daemonless.sh build \
+              --frontend dockerfile.v0 \
+              --local context=app \
+              --local dockerfile=app \
+              --opt build-arg:SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH \
+              --output type=docker,name=$REGISTRY/$IMAGE:$IMAGE_TAG,dest=image.tar
+          '''
+        }
+      }
+    }
+
+    stage('Scan image (Trivy)') {
+      // Gate: fail on HIGH/CRITICAL vulnerabilities that have a fix available.
+      // Reports are written first, so they exist even when the gate fails.
+      steps {
+        container('trivy') {
+          sh '''
+            trivy image --input image.tar --scanners vuln --format json      --output trivy-report.json
+            trivy image --input image.tar --scanners vuln --format cyclonedx --output sbom.cdx.json
+            trivy image --input image.tar --scanners vuln --format table \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          '''
+        }
+      }
+    }
+
+    stage('Push image') {
+      // Only reached if the scan passed. Same Dockerfile, same commit timestamp,
+      // layers from the cache of the build above: the image that was scanned.
       steps {
         container('buildkit') {
           sh '''
@@ -140,6 +184,7 @@ spec:
               --frontend dockerfile.v0 \
               --local context=app \
               --local dockerfile=app \
+              --opt build-arg:SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH \
               --output type=image,name=$REGISTRY/$IMAGE:$IMAGE_TAG,push=true
           '''
         }
@@ -148,6 +193,10 @@ spec:
   }
 
   post {
+    always {
+      // Keep the scan report and the SBOM (list of everything inside the image) with the build
+      archiveArtifacts artifacts: 'trivy-report.json, sbom.cdx.json', allowEmptyArchive: true
+    }
     success { echo "Image ready: ${env.REGISTRY}/${env.IMAGE}:${env.IMAGE_TAG}. Deploy it with the hello-api-release job." }
     failure { echo "Build failed: no image produced" }
   }
