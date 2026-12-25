@@ -8,7 +8,7 @@ controller:
   image:
     registry: aksdevopslabcr.azurecr.io
     repository: jenkins-lab
-    tag: "1.2"            # 1.2 = + copyartifact, pipeline-utility-steps
+    tag: "1.3"            # 1.3 = + copyartifact, pipeline-utility-steps (1.2 was built from a stale plugins.txt)
     pullPolicy: IfNotPresent
 
   installPlugins: false   # never download plugins at startup
