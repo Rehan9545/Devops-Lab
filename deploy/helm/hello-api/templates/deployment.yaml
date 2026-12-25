@@ -30,7 +30,16 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.service.targetPort }}
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
           env:
+            {{- if .Values.metrics.enabled }}
+            # Kestrel listens on the app port AND the internal metrics port
+            - name: ASPNETCORE_HTTP_PORTS
+              value: "{{ .Values.service.targetPort }};{{ .Values.metrics.port }}"
+            {{- end }}
             - name: APP_VERSION
               value: {{ .Values.image.tag | quote }}
             {{- range $key, $value := .Values.config }}

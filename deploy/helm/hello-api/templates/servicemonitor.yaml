@@ -1,0 +1,21 @@
+{{- if .Values.metrics.enabled }}
+# Tells the Prometheus Operator: scrape the "metrics" port of Services with
+# these labels. The operator adds this target to Prometheus automatically;
+# nobody edits a Prometheus config file.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: hello-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hello-api
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - port: metrics
+      path: {{ .Values.metrics.path }}
+      interval: {{ .Values.metrics.interval }}
+{{- end }}

@@ -4,4 +4,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Prometheus metrics: HTTP request metrics + .NET built-in meters at /metrics -->
+    <PackageReference Include="prometheus-net.AspNetCore" Version="8.*" />
+  </ItemGroup>
 </Project>
