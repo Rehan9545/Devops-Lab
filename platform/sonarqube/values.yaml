@@ -1,31 +1,74 @@
-# SonarQube Community Build (chart: sonarqube/sonarqube from
-# https://SonarSource.github.io/helm-chart-sonarqube)
-community:
-  enabled: true                  # free Community Build
+# ---------------------------------------------------------------------------
+# Our parts (templates/ in this chart)
+# ---------------------------------------------------------------------------
 
-# Required: without it the pod never becomes Ready. Secret created by hand.
-monitoringPasscodeSecretName: sonar-monitoring
-monitoringPasscodeSecretKey: passcode
+# Secrets live in Azure Key Vault. The AKS Key Vault Secrets Provider add-on
+# (Secrets Store CSI driver) reads them with the add-on's managed identity and
+# syncs them into Kubernetes Secrets sonar-db and sonar-monitoring.
+keyVault:
+  name: kv-devopslab-syed
+  tenantId: cb42bc5f-f077-456c-b08f-63d2017b1c0e
+  # Client ID of azurekeyvaultsecretsprovider-aks-devops-lab (needs Key Vault Secrets User)
+  identityClientId: 30ed3cc6-2e96-41ee-855b-32bab586f208
 
-jdbcOverwrite:                   # our PostgreSQL instead of the test-only H2
-  enabled: true
-  jdbcUrl: jdbc:postgresql://sonar-postgres:5432/sonarqube
-  jdbcUsername: sonarqube
-  jdbcSecretName: sonar-db
-  jdbcSecretPasswordKey: password
+postgres:
+  image: postgres:17          # pinned: a surprise major upgrade breaks the data format
+  database: sonarqube
+  username: sonarqube
+  storage: 8Gi
 
-persistence:
-  enabled: true                  # plugins and Elasticsearch indexes survive restarts
-  size: 10Gi
+ingress:
+  className: traefik
+  hosts:
+    - sonar.lab
+    - sonar.172.214.117.74.nip.io
 
-resources:                       # chart default asks for 4Gi+; sized for a 16GB lab node
-  requests:
-    cpu: 500m
-    memory: 3Gi
-  limits:
-    cpu: "2"
-    memory: 3Gi
+# ---------------------------------------------------------------------------
+# The official chart (dependency). Everything under "sonarqube:" is passed to it.
+# ---------------------------------------------------------------------------
+sonarqube:
+  fullnameOverride: sonarqube    # Service/pod names "sonarqube" instead of "sonarqube-sonarqube"
 
-# Lab note: initSysctl (default on) runs a privileged init container to raise
-# vm.max_map_count for the embedded Elasticsearch. In production the platform
-# team sets this on the nodes and initSysctl.enabled is false.
+  community:
+    enabled: true                # free Community Build
+
+  # Required, or the pod never becomes Ready. Synced from Key Vault.
+  monitoringPasscodeSecretName: sonar-monitoring
+  monitoringPasscodeSecretKey: passcode
+
+  jdbcOverwrite:                 # our PostgreSQL instead of the test-only H2
+    enabled: true
+    jdbcUrl: jdbc:postgresql://sonar-postgres:5432/sonarqube
+    jdbcUsername: sonarqube
+    jdbcSecretName: sonar-db
+    jdbcSecretPasswordKey: password
+
+  persistence:
+    enabled: true                # plugins and Elasticsearch indexes survive restarts
+    size: 10Gi
+
+  resources:                     # chart default asks for 4Gi+; sized for a 16GB lab node
+    requests:
+      cpu: 500m
+      memory: 3Gi
+    limits:
+      cpu: "2"
+      memory: 3Gi
+
+  # Mounting the Key Vault CSI volume keeps the synced Kubernetes Secrets alive:
+  # the CSI driver only maintains them while at least one pod mounts the volume.
+  extraVolumes:
+    - name: kv-secrets
+      csi:
+        driver: secrets-store.csi.k8s.io
+        readOnly: true
+        volumeAttributes:
+          secretProviderClass: sonar-kv
+  extraVolumeMounts:
+    - name: kv-secrets
+      mountPath: /mnt/kv-secrets
+      readOnly: true
+
+  # Lab note: initSysctl (default on) runs a privileged init container to raise
+  # vm.max_map_count for the embedded Elasticsearch. In production the platform
+  # team sets it on the nodes and initSysctl.enabled is false.

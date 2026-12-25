@@ -7,3 +7,6 @@
 *.pem
 *.key
 .env
+
+# Helm dependencies are downloaded at render time, never committed
+**/charts/*.tgz

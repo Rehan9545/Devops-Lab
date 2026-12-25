@@ -1,0 +1,11 @@
+apiVersion: v2
+name: sonarqube-platform
+description: >-
+  SonarQube Community Build for the lab: the official SonarSource chart as a
+  dependency, plus our PostgreSQL, Key Vault secrets (CSI driver) and Traefik route.
+type: application
+version: 0.1.0
+dependencies:
+  - name: sonarqube
+    version: 2026.6.1001
+    repository: https://SonarSource.github.io/helm-chart-sonarqube
