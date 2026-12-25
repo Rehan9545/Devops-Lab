@@ -1,8 +1,8 @@
 # DEV: single shared environment, no clients.
 # image.tag is changed only by the hello-api-release job.
 image:
-  tag: "8-89e6a95"
-  digest: "sha256:5cde76c96bbccd4e3296b230444821c56f2c6066bcfbc1cc5e6ba4e83ebe90fb"            # set by the release job: deploy exactly the scanned image
+  tag: "12-705e272"
+  digest: "sha256:10538e08612be87bb2f86d989046e84975d355403fae3830434267b5a18dfb2a"            # set by the release job: deploy exactly the scanned image
 
 ingress:
   hosts:
