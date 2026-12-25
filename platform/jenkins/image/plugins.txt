@@ -2,3 +2,6 @@ kubernetes
 workflow-aggregator
 git
 configuration-as-code
+# Release pipeline reads the release manifest archived by the CI build
+copyartifact
+pipeline-utility-steps

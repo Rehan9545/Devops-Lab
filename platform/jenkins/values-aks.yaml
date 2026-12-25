@@ -1,0 +1,36 @@
+# Jenkins on AKS (chart jenkins/jenkins from https://charts.jenkins.io)
+#   helm upgrade --install jenkins jenkins/jenkins -n jenkins -f platform/jenkins/values-aks.yaml
+controller:
+  jenkinsUrl: "http://jenkins.lab:8080/"
+
+  # Custom image with plugins baked in (platform/jenkins/image), pushed to ACR.
+  # Pulled by the AKS kubelet identity (AcrPull), so no pull secret.
+  image:
+    registry: aksdevopslabcr.azurecr.io
+    repository: jenkins-lab
+    tag: "1.2"            # 1.2 = + copyartifact, pipeline-utility-steps
+    pullPolicy: IfNotPresent
+
+  installPlugins: false   # never download plugins at startup
+
+  resources:
+    requests:
+      cpu: 300m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+  probes:
+    startupProbe:
+      failureThreshold: 60
+      periodSeconds: 10
+
+  serviceType: ClusterIP
+
+persistence:
+  enabled: true           # Azure Disk: jobs, credentials, build history survive restarts
+  size: 8Gi
+
+agent:
+  enabled: true
